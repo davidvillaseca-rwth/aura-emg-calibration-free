@@ -119,6 +119,25 @@ F1 with a 15 s warm-up, and a longer warm-up keeps helping. In validation the wa
 session's first rest periods, which are spread over its first few minutes. One continuous 15 s rest on
 the device will be less varied, so I'd expect results near the low end.
 
+### Self-calibration
+
+Since a longer warm-up helps, `predict()` keeps calibrating while the band is in use. Windows the
+model calls rest with probability above 0.8 join the calibration set, and the per-user statistics are
+recomputed every 10 windows. The models themselves are never retrained. I checked this with a causal
+replay of each held-out session in time order (`pipeline/live_adapt.py`), using a 10-window warm-up
+and the same trained models for every row:
+
+| Calibration | Live macro F1 | 50 Hz group | 60 Hz group |
+|---|---|---|---|
+| Warm-up only | 0.709 | 0.756 | 0.551 |
+| Self-calibration, threshold 0.6 | 0.727 | 0.771 | 0.576 |
+| Self-calibration, threshold 0.8 (default) | 0.727 | 0.768 | 0.584 |
+| Self-calibration, threshold 0.9 | 0.725 | 0.765 | 0.584 |
+| Oracle (adds only the truly-rest windows) | 0.734 | 0.778 | 0.581 |
+
+Self-calibration closes about three quarters of the gap to the oracle, and the result barely depends on
+the threshold. Pass `adapt=False` to `predict()` to turn it off.
+
 `python pipeline/live.py demo` replays a recorded session through `LiveRecognizer` to check that everything
 runs end to end.
 

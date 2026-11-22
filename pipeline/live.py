@@ -214,10 +214,25 @@ class LiveRecognizer:
         rm = pd.DataFrame(self._rm(Xn), columns=names)
         return pd.concat([df.reset_index(drop=True), rm], axis=1)[self.cols].to_numpy(float)
 
+    # Self-calibration (validated in live_adapt.py: 0.709 -> 0.727 macro F1, oracle 0.734):
+    # windows the model calls rest with p > ADAPT_TAU join the calibration set, and the per-user
+    # statistics are recomputed every ADAPT_EVERY predictions. Models are never retrained.
+    ADAPT_TAU, ADAPT_EVERY = 0.8, 10
+
     def calibrate(self, rest_windows):
         """rest_windows: list of raw 1.4 s DataFrames recorded while the user relaxes (>= 5; ~10 best)."""
         import groups
         raws = [self._raw(w) for w in rest_windows]
+        emg = np.concatenate([w[cnn.CH].to_numpy(float) - w[cnn.CH].to_numpy(float).mean(0)
+                              for w in rest_windows])
+        self.group = groups.group_of(emg)
+        self._ref = list(raws)            # calibration set (grows with self-calibration)
+        self._pending, self._seen = [], 0
+        self._fit(self._ref)
+        self.ready = True
+        return self
+
+    def _fit(self, raws):
         A = np.stack([r[1] for r in raws])
         self.sc = np.sqrt((A ** 2).mean(axis=(0, 2))) + 1e-6
         X = np.clip(A / self.sc[None, :, None], -20, 20)
@@ -233,16 +248,28 @@ class LiveRecognizer:
             self.Rref.append(riemann._fn(M, lambda v: 1 / np.sqrt(v)))
         Fm = self._feature_matrix([r[0] for r in raws], Xn)
         self.mu, self.sd = Fm.mean(0), Fm.std(0) + 1e-6
-        emg = np.concatenate([w[cnn.CH].to_numpy(float) - w[cnn.CH].to_numpy(float).mean(0)
-                              for w in rest_windows])
-        self.group = groups.group_of(emg)
-        self.ready = True
-        return self
 
-    def predict_proba(self, windows):
+    def predict_proba(self, windows, adapt=False):
+        """Class probabilities for a list of raw windows. With adapt=True, confident rest windows
+        are queued and the calibration is refreshed every ADAPT_EVERY windows."""
         import torch
         assert self.ready, "call calibrate() first"
         raws = [self._raw(w) for w in windows]
+        P = self._proba(raws)
+        if adapt:
+            rest = self.meta["labels"].index("rest")
+            for r, p in zip(raws, P):
+                if p.argmax() == rest and p[rest] > self.ADAPT_TAU:
+                    self._pending.append(r)
+                self._seen += 1
+                if self._seen % self.ADAPT_EVERY == 0 and self._pending:
+                    self._ref += self._pending
+                    self._pending = []
+                    self._fit(self._ref)
+        return P
+
+    def _proba(self, raws):
+        import torch
         Xn = self._net_in(np.stack([r[1] for r in raws]))
         Xf = (self._feature_matrix([r[0] for r in raws], Xn) - self.mu) / self.sd
         g = self.group
@@ -254,8 +281,9 @@ class LiveRecognizer:
             parts.append((P, self.meta["weights"][arch]))
         return blend(parts)
 
-    def predict(self, window):
-        p = self.predict_proba([window])[0]
+    def predict(self, window, adapt=True):
+        """Classify one raw 1.4 s window. Self-calibration is on by default for streaming use."""
+        p = self.predict_proba([window], adapt=adapt)[0]
         return self.meta["labels"][int(p.argmax())], p
 
 
