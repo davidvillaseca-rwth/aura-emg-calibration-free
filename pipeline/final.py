@@ -40,15 +40,20 @@ def blend(parts):
 PROTO_PL = os.environ.get("PROTO_PL", "0") == "1"   # pseudo-label with prototype-EM labels
 
 
-def pipeline(Xtr, ytr, wtr, Xte, sess_te, extras, seeds=SEEDS, Zte=None):
+def gset(name, g, default):
+    """Per-recording-group setting: env NAME_<g> (e.g. W_CNN_60) overrides NAME, else the default."""
+    return float(os.environ.get(f"{name}_{g}", os.environ.get(name, default)))
+
+
+def pipeline(Xtr, ytr, wtr, Xte, sess_te, extras, seeds=SEEDS, Zte=None, frac=0.6, rounds=2):
     """extras: list of (P_test, weight) from other models. Zte: rm_* features for prototype EM."""
     out = []
     for seed in range(seeds):
         P0 = lgbm.fit(Xtr, ytr, wtr, seed=seed).predict_proba(Xte)
         P = blend([(P0, 1 - sum(w for _, w in extras))] + extras)
-        for r in range(2):
+        for r in range(rounds):
             lab = transduce.by_file(P, Zte, sess_te) if (PROTO_PL and Zte is not None) else None
-            Pl = lgbm.pseudo_round(Xtr, ytr, wtr, Xte, P, sess_te, frac=0.6,
+            Pl = lgbm.pseudo_round(Xtr, ytr, wtr, Xte, P, sess_te, frac=frac,
                                   seed=10 * seed + r + 1, lab=lab).predict_proba(Xte)
             P = blend([(Pl, 1 - sum(w for _, w in extras))] + extras)
         out.append(P)
@@ -70,8 +75,10 @@ def group_pipeline(Xtr, ytr, wtr, gtr, Xte, sess_te, gte, extras, seeds=SEEDS, Z
             Xg, yg, wg = Xtr[k], ytr[k], wtr[k]
         else:
             Xg, yg, wg = Xtr, ytr, wtr * np.where(gtr == g, GROUP_W, 1.0)
-        out[i] = pipeline(Xg, yg, wg, Xte[i], sess_te[i], [(P[i], w) for P, w in extras], seeds,
-                          None if Zte is None else Zte[i])
+        names = ["W_CNN", "W_CNN2"]                 # extras order: deep CNN, CovNet
+        ex = [(P[i], gset(names[j], g, w) if j < 2 else w) for j, (P, w) in enumerate(extras)]
+        out[i] = pipeline(Xg, yg, wg, Xte[i], sess_te[i], ex, seeds, None if Zte is None else Zte[i],
+                          frac=gset("PL_FRAC", g, 0.6), rounds=int(gset("PL_ROUNDS", g, 2)))
     return out
 
 
@@ -112,7 +119,7 @@ if __name__ == "__main__":
                 extras.append((rmlr(tr.iloc[trn][rmc].values, y[trn], w, tr.iloc[val][rmc].values), W_RMLR))
             oof[val] = group_pipeline(X[trn], y[trn], w, grp[trn], X[val], sess[val], grp[val], extras, seeds=1,
                                       Zte=d.iloc[val][rmc].to_numpy(float))
-        np.save("cache/final_oof.npy", oof)
+        np.save(f"cache/final_oof{os.environ.get('OOF_TAG', '')}.npy", oof)
         P, yy, ss = oof[tl], y[tl], sess[tl]
         per = pd.Series({k: f1_score(yy[ss == k], constrained(P[ss == k], ss[ss == k]), average="macro")
                          for k in np.unique(ss)})
