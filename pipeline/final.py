@@ -19,6 +19,7 @@ from sklearn.metrics import f1_score
 from sklearn.model_selection import GroupKFold
 
 import lgbm
+import transduce
 from common import LABELS, constrained, feature_cols
 
 import os
@@ -113,6 +114,11 @@ if __name__ == "__main__":
               f"constrained={f1_score(yy, constrained(P, ss), average='macro'):.4f} "
               f"median={per.median():.3f} worst={per.sort_values().head(3).round(2).to_dict()} "
               f"by group(argmax) {pd.Series({k: f1_score(yy[ss == k], P[ss == k].argmax(1), average='macro') for k in np.unique(ss)}).groupby(lambda k: GROUPS[k]).mean().round(3).to_dict()}")
+        pp = transduce.by_file(P, d.loc[tl, rmc].to_numpy(float), ss)
+        gg = np.array([GROUPS[k] for k in ss])
+        print(f"CV + within-file prototype EM: {f1_score(yy, pp, average='macro'):.4f}  "
+              f"by group {{50: {f1_score(yy[gg == 50], pp[gg == 50], average='macro'):.3f}, "
+              f"60: {f1_score(yy[gg == 60], pp[gg == 60], average='macro'):.3f}}}")
     else:
         te = pd.concat([pd.read_pickle("cache/feat_test.pkl"), pd.read_pickle("cache/rm_test.pkl")], axis=1)
         t = lgbm.norm_by(te, cols, np.ones(len(te), bool))
@@ -128,8 +134,10 @@ if __name__ == "__main__":
                            np.array([GROUPS[s] for s in sess_te]), extras)
         np.save("cache/final_test_proba.npy", P)
         ss = pd.read_csv("data/sample_submission.csv")
+        proto = transduce.by_file(P, t[rmc].to_numpy(float), sess_te)
         for fname, pred in [("submission_latest_constrained.csv", constrained(P, sess_te)),
-                            ("submission_latest.csv", P.argmax(1))]:
+                            ("submission_latest_argmax.csv", P.argmax(1)),
+                            ("submission_latest.csv", proto)]:          # v12 recipe: prototype EM
             t["gesture"] = np.array(LABELS)[pred]
             sub = ss[["action_id"]].merge(t[["action_id", "gesture"]], on="action_id", how="left")
             assert len(sub) == 348 and sub.gesture.notna().all() and sub.action_id.is_unique

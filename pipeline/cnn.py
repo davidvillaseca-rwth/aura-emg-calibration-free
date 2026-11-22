@@ -27,6 +27,10 @@ DEV = "cuda" if torch.cuda.is_available() else "cpu"
 
 
 # ---------------------------------------------------------------- data
+IMU_INTERP = __import__("os").environ.get("IMU_INTERP", "0") == "1"   # interpolate real IMU samples
+RAW_TAG = __import__("os").environ.get("RAW_TAG", "")                  # suffix for cache/raw_*.npz variants
+
+
 def to_array(w):
     X = w[CH].to_numpy(float)
     n = len(X)
@@ -36,6 +40,11 @@ def to_array(w):
         X = denoise(X)
     X = signal.sosfiltfilt(signal.butter(4, 20, "high", fs=fs, output="sos"), X, axis=0)
     I = w[ACC + GYR].to_numpy(float)
+    if IMU_INTERP and "imu_new" in w:   # IMU updates on ~40% of rows; others repeat the last reading
+        new = w.imu_new.to_numpy() == 1
+        if new.sum() >= 4:
+            k = np.arange(n)
+            I = np.stack([np.interp(k, k[new], I[new, j]) for j in range(I.shape[1])], 1)
     I = I - I.mean(0)
     A = np.concatenate([X, I], 1)
     if CLEAN:                       # no resampling: keep true time base, centre crop / pad
@@ -55,14 +64,14 @@ def prep():
         for d in train_windows(f):
             arrs.append(to_array(d.pop("w")))
             meta.append(d)
-    np.savez_compressed("cache/raw_train.npz", X=np.stack(arrs))
+    np.savez_compressed(f"cache/raw_train{RAW_TAG}.npz", X=np.stack(arrs))
     pd.DataFrame(meta).to_pickle("cache/raw_train_meta.pkl")
     meta, arrs = [], []
     for f in sorted(glob.glob("cache/test/*.pkl")):
         for d in test_windows(f):
             arrs.append(to_array(d.pop("w")))
             meta.append(d)
-    np.savez_compressed("cache/raw_test.npz", X=np.stack(arrs))
+    np.savez_compressed(f"cache/raw_test{RAW_TAG}.npz", X=np.stack(arrs))
     pd.DataFrame(meta).to_pickle("cache/raw_test_meta.pkl")
 
 
@@ -78,7 +87,7 @@ def session_scale(X, sess, ref):
 
 
 def load(kind):
-    X = np.load(f"cache/raw_{kind}.npz")["X"]
+    X = np.load(f"cache/raw_{kind}{RAW_TAG}.npz")["X"]
     m = pd.read_pickle(f"cache/raw_{kind}_meta.pkl")
     if kind == "train":
         ref = (((m.label == "rest") & (m.offset == 0.1)) |
@@ -371,7 +380,7 @@ def predict(net, X, sess=None, shifts=(-12, -6, 0, 6, 12)):
 
 
 def weights(m, sigma=0.4):
-    from exp import sample_weights
+    from lgbm import sample_weights
     return sample_weights(m, sigma)
 
 
