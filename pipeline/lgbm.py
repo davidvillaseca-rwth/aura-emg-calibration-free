@@ -56,9 +56,11 @@ def fit(X, y, w, seed=0, n_est=None):
     return lgb.LGBMClassifier(**p).fit(X, y, sample_weight=w)
 
 
-def pseudo_round(Xtr, ytr, wtr, Xte, P, sess_te, frac=0.6, pw=1.0, seed=0):
-    """Add confident, count-constrained test predictions as extra training rows."""
-    lab = constrained(P, sess_te)
+def pseudo_round(Xtr, ytr, wtr, Xte, P, sess_te, frac=0.6, pw=1.0, seed=0, lab=None):
+    """Add confident, count-constrained test predictions as extra training rows.
+    `lab` overrides the labels (e.g. from within-file prototype EM)."""
+    if lab is None:
+        lab = constrained(P, sess_te)
     conf = P[np.arange(len(P)), lab]
     keep = np.zeros(len(P), bool)
     for s in np.unique(sess_te):

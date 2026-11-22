@@ -54,4 +54,5 @@ if __name__ == "__main__":
     if "--live" in sys.argv:
         step("live-mode validation", [PY, "pipeline/live.py", "cv"])
         step("train live models", [PY, "pipeline/live.py", "train"], ["models/live_meta.json"])
-    print("\nWrote submission_latest.csv (argmax, the v11 recipe) and submission_latest_constrained.csv")
+    print("\nWrote submission_latest.csv (v12 recipe: within-file prototype EM) and "
+          "submission_latest_argmax.csv (v11 recipe)")

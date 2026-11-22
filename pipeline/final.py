@@ -37,15 +37,19 @@ def blend(parts):
     return P / P.sum(1, keepdims=True)
 
 
-def pipeline(Xtr, ytr, wtr, Xte, sess_te, extras, seeds=SEEDS):
-    """extras: list of (P_test, weight) from other models."""
+PROTO_PL = os.environ.get("PROTO_PL", "0") == "1"   # pseudo-label with prototype-EM labels
+
+
+def pipeline(Xtr, ytr, wtr, Xte, sess_te, extras, seeds=SEEDS, Zte=None):
+    """extras: list of (P_test, weight) from other models. Zte: rm_* features for prototype EM."""
     out = []
     for seed in range(seeds):
         P0 = lgbm.fit(Xtr, ytr, wtr, seed=seed).predict_proba(Xte)
         P = blend([(P0, 1 - sum(w for _, w in extras))] + extras)
         for r in range(2):
+            lab = transduce.by_file(P, Zte, sess_te) if (PROTO_PL and Zte is not None) else None
             Pl = lgbm.pseudo_round(Xtr, ytr, wtr, Xte, P, sess_te, frac=0.6,
-                                  seed=10 * seed + r + 1).predict_proba(Xte)
+                                  seed=10 * seed + r + 1, lab=lab).predict_proba(Xte)
             P = blend([(Pl, 1 - sum(w for _, w in extras))] + extras)
         out.append(P)
     return np.mean(out, 0)
@@ -55,7 +59,7 @@ GROUP_W = float(os.environ.get("GROUP_W", 0.0))   # same-recording-group weight;
 GROUPS = __import__("json").load(open("cache/groups.json"))
 
 
-def group_pipeline(Xtr, ytr, wtr, gtr, Xte, sess_te, gte, extras, seeds=SEEDS):
+def group_pipeline(Xtr, ytr, wtr, gtr, Xte, sess_te, gte, extras, seeds=SEEDS, Zte=None):
     """Run `pipeline` separately for each recording group (50/60 Hz mains) of the target files,
     upweighting training sessions from the same group."""
     out = np.zeros((len(Xte), 6))
@@ -66,7 +70,8 @@ def group_pipeline(Xtr, ytr, wtr, gtr, Xte, sess_te, gte, extras, seeds=SEEDS):
             Xg, yg, wg = Xtr[k], ytr[k], wtr[k]
         else:
             Xg, yg, wg = Xtr, ytr, wtr * np.where(gtr == g, GROUP_W, 1.0)
-        out[i] = pipeline(Xg, yg, wg, Xte[i], sess_te[i], [(P[i], w) for P, w in extras], seeds)
+        out[i] = pipeline(Xg, yg, wg, Xte[i], sess_te[i], [(P[i], w) for P, w in extras], seeds,
+                          None if Zte is None else Zte[i])
     return out
 
 
@@ -105,7 +110,8 @@ if __name__ == "__main__":
             extras = [(cnn[val], W_CNN)] + ([(cnn2[val], W_CNN2)] if W_CNN2 else [])
             if W_RMLR:
                 extras.append((rmlr(tr.iloc[trn][rmc].values, y[trn], w, tr.iloc[val][rmc].values), W_RMLR))
-            oof[val] = group_pipeline(X[trn], y[trn], w, grp[trn], X[val], sess[val], grp[val], extras, seeds=1)
+            oof[val] = group_pipeline(X[trn], y[trn], w, grp[trn], X[val], sess[val], grp[val], extras, seeds=1,
+                                      Zte=d.iloc[val][rmc].to_numpy(float))
         np.save("cache/final_oof.npy", oof)
         P, yy, ss = oof[tl], y[tl], sess[tl]
         per = pd.Series({k: f1_score(yy[ss == k], constrained(P[ss == k], ss[ss == k]), average="macro")
@@ -131,7 +137,7 @@ if __name__ == "__main__":
         if W_RMLR:
             extras.append((rmlr(tr[rmc].values, y, w, te[rmc].values), W_RMLR))
         P = group_pipeline(X, y, w, grp, t[cols].to_numpy(float), sess_te,
-                           np.array([GROUPS[s] for s in sess_te]), extras)
+                           np.array([GROUPS[s] for s in sess_te]), extras, Zte=t[rmc].to_numpy(float))
         np.save("cache/final_test_proba.npy", P)
         ss = pd.read_csv("data/sample_submission.csv")
         proto = transduce.by_file(P, t[rmc].to_numpy(float), sess_te)
