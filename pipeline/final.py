@@ -120,7 +120,7 @@ if __name__ == "__main__":
               f"constrained={f1_score(yy, constrained(P, ss), average='macro'):.4f} "
               f"median={per.median():.3f} worst={per.sort_values().head(3).round(2).to_dict()} "
               f"by group(argmax) {pd.Series({k: f1_score(yy[ss == k], P[ss == k].argmax(1), average='macro') for k in np.unique(ss)}).groupby(lambda k: GROUPS[k]).mean().round(3).to_dict()}")
-        pp = transduce.by_file(P, d.loc[tl, rmc].to_numpy(float), ss)
+        pp = transduce.by_file(P, d.loc[tl, rmc].to_numpy(float), ss, groups=GROUPS)
         gg = np.array([GROUPS[k] for k in ss])
         print(f"CV + within-file prototype EM: {f1_score(yy, pp, average='macro'):.4f}  "
               f"by group {{50: {f1_score(yy[gg == 50], pp[gg == 50], average='macro'):.3f}, "
@@ -140,7 +140,7 @@ if __name__ == "__main__":
                            np.array([GROUPS[s] for s in sess_te]), extras, Zte=t[rmc].to_numpy(float))
         np.save("cache/final_test_proba.npy", P)
         ss = pd.read_csv("data/sample_submission.csv")
-        proto = transduce.by_file(P, t[rmc].to_numpy(float), sess_te)
+        proto = transduce.by_file(P, t[rmc].to_numpy(float), sess_te, groups=GROUPS)
         for fname, pred in [("submission_latest_constrained.csv", constrained(P, sess_te)),
                             ("submission_latest_argmax.csv", P.argmax(1)),
                             ("submission_latest.csv", proto)]:          # v12 recipe: prototype EM

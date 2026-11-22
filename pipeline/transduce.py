@@ -65,9 +65,19 @@ def vote(P, Z, settings=VOTE_SETTINGS):
     return _assign(-(np.log(V + 1e-3) + 0.1 * np.log(P + 1e-9)), counts_for(len(P)))
 
 
-def by_file(P, Z, files, voting=True):
+# v14: prototype strength per recording group. 50 Hz files have tighter clusters and gain from
+# stronger prototypes (x1.5: +0.0026 per session, better in 3 of 21, worse in none); 60 Hz files are
+# hurt by it (x1.5: -0.015), so they keep x1.
+GROUP_STRENGTH = {50: 1.5, 60: 1.0}
+
+
+def by_file(P, Z, files, voting=True, groups=None):
     out = np.zeros(len(P), int)
     for f in np.unique(files):
         i = np.where(files == f)[0]
-        out[i] = vote(P[i], Z[i]) if voting else proto_em(P[i], Z[i])
+        k = GROUP_STRENGTH.get(groups[f], 1.0) if groups else 1.0
+        if voting:
+            out[i] = vote(P[i], Z[i], [(dm, b * k) for dm, b in VOTE_SETTINGS])
+        else:
+            out[i] = proto_em(P[i], Z[i], beta=BETA * k)
     return out
