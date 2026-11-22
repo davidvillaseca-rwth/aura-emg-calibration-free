@@ -397,6 +397,21 @@ def pseudo_set(P, sess, frac=0.6):
     return keep, lab
 
 
+LAST_EMB = None   # embeddings of Xte from the first seed's model(s), filled by fit_predict
+
+
+@torch.no_grad()
+def embed(net, X):
+    """Penultimate embedding (net.z) of each window, no augmentation."""
+    net.eval()
+    Xt = torch.tensor(X, device=DEV)
+    out = []
+    for b in range(0, len(X), 512):
+        net(Xt[b:b + 512])
+        out.append(net.z.float().cpu())
+    return torch.cat(out).numpy()
+
+
 def fit_predict(Xtr, ytr, wtr, Xte, seeds, P_prior=None, sess_te=None, Ctr=None, sess_tr=None):
     """Train `seeds` CNNs (optionally + pseudo-labelled test rows) and average predictions.
     With FT_EPOCHS > 0, each base model is fine-tuned on the training sessions of the same
@@ -410,6 +425,7 @@ def fit_predict(Xtr, ytr, wtr, Xte, seeds, P_prior=None, sess_te=None, Ctr=None,
             Ctr = np.concatenate([Ctr, np.full((keep.sum(), 8), np.nan, np.float32)])
         if sess_tr is not None:
             sess_tr = np.concatenate([sess_tr, sess_te[keep]])
+    global LAST_EMB
     out = np.zeros((len(Xte), 6))
     for s in range(seeds):
         net = train_model(Xtr, ytr, wtr, seed=s, C=Ctr)
@@ -420,8 +436,15 @@ def fit_predict(Xtr, ytr, wtr, Xte, seeds, P_prior=None, sess_te=None, Ctr=None,
                 ft = train_model(Xtr[k], ytr[k], wtr[k], epochs=FT_EPOCHS, seed=100 + s,
                                  C=None if Ctr is None else Ctr[k], init=net, lr=FT_LR)
                 out[i] += predict(ft, Xte[i], sess_te[i])
+                if s == 0:
+                    e = embed(ft, Xte[i])
+                    if LAST_EMB is None or len(LAST_EMB) != len(Xte):
+                        LAST_EMB = np.zeros((len(Xte), e.shape[1]), np.float32)
+                    LAST_EMB[i] = e
         else:
             out += predict(net, Xte, sess_te)
+            if s == 0:
+                LAST_EMB = embed(net, Xte)
     return out / seeds
 
 
@@ -444,12 +467,18 @@ if __name__ == "__main__":
         prior = np.load("cache/final_oof.npy") if mode == "cvpseudo" else None
         C = np.load("cache/curl_train.npy")
         oof = np.zeros((len(m), 6))
+        emb = None
         for k, (trn, val) in enumerate(GroupKFold(7).split(X, y, sess)):
             val = val[tl[val]]
+            LAST_EMB = None
             oof[val] = fit_predict(X[trn], y[trn], weights(m.iloc[trn]), X[val], seeds,
                                    None if prior is None else prior[val], sess[val], C[trn], sess[trn])
+            if emb is None:
+                emb = np.zeros((len(m), LAST_EMB.shape[1]), np.float32)
+            emb[val] = LAST_EMB
             print("fold", k, round(f1_score(y[val], oof[val].argmax(1), average="macro"), 4), flush=True)
         np.save(f"cache/cnn{TAG}_oof.npy" if mode == "cv" else f"cache/cnn{TAG}_pl_oof.npy", oof)
+        np.save(f"cache/cnn{TAG}_emb_oof.npy", emb)
         report(mode, oof, y, sess, tl)
     elif mode in ("test", "testpseudo"):
         X, m, _ = load("train")
@@ -459,4 +488,5 @@ if __name__ == "__main__":
         P = fit_predict(X, y, weights(m), Xte, seeds, prior, mt.session.to_numpy(),
                         np.load("cache/curl_train.npy"), m.session.to_numpy())
         np.save(f"cache/cnn{TAG}_test.npy" if mode == "test" else f"cache/cnn{TAG}_pl_test.npy", P)
+        np.save(f"cache/cnn{TAG}_emb_test.npy", LAST_EMB)
         print("saved", mode, P.shape)

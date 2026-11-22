@@ -52,9 +52,22 @@ def proto_em(P, Z, dims=DIMS, beta=BETA, iters=ITERS, shrink=0.5):
     return lab
 
 
-def by_file(P, Z, files):
+# v13: majority vote over several settings (experiments/proto_ens.py: +0.002 macro F1 over the single
+# v12 setting, better in 3 of 28 held-out sessions and worse in none).
+VOTE_SETTINGS = [(8, 0.6), (10, 0.8), (10, 1.2), (12, 0.8), (12, 1.2)]
+
+
+def vote(P, Z, settings=VOTE_SETTINGS):
+    V = np.zeros_like(P)
+    for dims, beta in settings:
+        V[np.arange(len(P)), proto_em(P, Z, dims, beta)] += 1
+    V /= len(settings)
+    return _assign(-(np.log(V + 1e-3) + 0.1 * np.log(P + 1e-9)), counts_for(len(P)))
+
+
+def by_file(P, Z, files, voting=True):
     out = np.zeros(len(P), int)
     for f in np.unique(files):
         i = np.where(files == f)[0]
-        out[i] = proto_em(P[i], Z[i])
+        out[i] = vote(P[i], Z[i]) if voting else proto_em(P[i], Z[i])
     return out
