@@ -1,0 +1,138 @@
+"""Final pipeline. Same code path for CV and for the submission.
+
+LightGBM on hand-crafted + Riemannian-aligned covariance features (offset-weighted),
+blended geometrically with the CNN (+ optional Riemann logistic regression), then 2
+rounds of per-file pseudo-labeling driven by the blend, then count-constrained
+assignment per file.
+
+python final.py cv       -> session-held-out score on test-like windows
+python final.py submit   -> write submission.csv / submission_argmax.csv
+
+Requires: features.py, cnn.py prep, cnn.py cv (for cv) / cnn.py test (for submit), riemann.py
+"""
+import sys
+
+import numpy as np
+import pandas as pd
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import f1_score
+from sklearn.model_selection import GroupKFold
+
+import exp
+from train import LABELS, constrained, feature_cols
+
+import os
+W_CNN = float(os.environ.get("W_CNN", 0.25))
+W_CNN2 = float(os.environ.get("W_CNN2", 0.35))  # second network (CovNet); with group fine-tuning CV 0.7830
+CNN2_TAG = os.environ.get("CNN2_TAG", "3")      # "2" = ShallowNet, "3" = CovNet
+W_RMLR = 0.0
+SEEDS = 3
+
+
+def blend(parts):
+    """parts: list of (P, weight); geometric mean."""
+    L = sum(w * np.log(P + 1e-9) for P, w in parts)
+    P = np.exp(L - L.max(1, keepdims=True))
+    return P / P.sum(1, keepdims=True)
+
+
+def pipeline(Xtr, ytr, wtr, Xte, sess_te, extras, seeds=SEEDS):
+    """extras: list of (P_test, weight) from other models."""
+    out = []
+    for seed in range(seeds):
+        P0 = exp.fit(Xtr, ytr, wtr, seed=seed).predict_proba(Xte)
+        P = blend([(P0, 1 - sum(w for _, w in extras))] + extras)
+        for r in range(2):
+            Pl = exp.pseudo_round(Xtr, ytr, wtr, Xte, P, sess_te, frac=0.6,
+                                  seed=10 * seed + r + 1).predict_proba(Xte)
+            P = blend([(Pl, 1 - sum(w for _, w in extras))] + extras)
+        out.append(P)
+    return np.mean(out, 0)
+
+
+GROUP_W = float(os.environ.get("GROUP_W", 0.0))   # same-recording-group weight; 1 = off, 0 = same group only (best: CV 0.7589)
+GROUPS = __import__("json").load(open("cache/groups.json"))
+
+
+def group_pipeline(Xtr, ytr, wtr, gtr, Xte, sess_te, gte, extras, seeds=SEEDS):
+    """Run `pipeline` separately for each recording group (50/60 Hz mains) of the target files,
+    upweighting training sessions from the same group."""
+    out = np.zeros((len(Xte), 6))
+    for g in np.unique(gte):
+        i = np.where(gte == g)[0]
+        if GROUP_W == 0:
+            k = gtr == g
+            Xg, yg, wg = Xtr[k], ytr[k], wtr[k]
+        else:
+            Xg, yg, wg = Xtr, ytr, wtr * np.where(gtr == g, GROUP_W, 1.0)
+        out[i] = pipeline(Xg, yg, wg, Xte[i], sess_te[i], [(P[i], w) for P, w in extras], seeds)
+    return out
+
+
+def rmlr(Xtr, ytr, wtr, Xte):
+    return LogisticRegression(C=0.1, max_iter=3000).fit(Xtr, ytr, sample_weight=wtr).predict_proba(Xte)
+
+
+def load_train():
+    tr = pd.concat([pd.read_pickle("cache/feat_train.pkl"), pd.read_pickle("cache/rm_train.pkl")], axis=1)
+    return tr
+
+
+def cols_of(tr):
+    return feature_cols(tr)          # includes rm_* columns
+
+
+if __name__ == "__main__":
+    mode = sys.argv[1] if len(sys.argv) > 1 else "cv"
+    tr = load_train()
+    cols = cols_of(tr)
+    rmc = [c for c in tr.columns if c.startswith("rm_")]
+    tl = exp.testlike_mask(tr)
+    d = exp.norm_by(tr, cols, tl)
+    X = d[cols].to_numpy(float)
+    y = d.label.map(LABELS.index).to_numpy()
+    sess = d.session.to_numpy()
+    grp = np.array([GROUPS[s] for s in sess])
+
+    if mode == "cv":
+        cnn = np.load("cache/cnn_oof.npy")
+        cnn2 = np.load(f"cache/cnn{CNN2_TAG}_oof.npy") if W_CNN2 else None
+        oof = np.zeros((len(d), 6))
+        for trn, val in GroupKFold(7).split(d, y, sess):
+            val = val[tl[val]]
+            w = exp.sample_weights(d.iloc[trn], 0.4)
+            extras = [(cnn[val], W_CNN)] + ([(cnn2[val], W_CNN2)] if W_CNN2 else [])
+            if W_RMLR:
+                extras.append((rmlr(tr.iloc[trn][rmc].values, y[trn], w, tr.iloc[val][rmc].values), W_RMLR))
+            oof[val] = group_pipeline(X[trn], y[trn], w, grp[trn], X[val], sess[val], grp[val], extras, seeds=1)
+        np.save("cache/final_oof.npy", oof)
+        P, yy, ss = oof[tl], y[tl], sess[tl]
+        per = pd.Series({k: f1_score(yy[ss == k], constrained(P[ss == k], ss[ss == k]), average="macro")
+                         for k in np.unique(ss)})
+        print(f"CV test-like: argmax={f1_score(yy, P.argmax(1), average='macro'):.4f} "
+              f"constrained={f1_score(yy, constrained(P, ss), average='macro'):.4f} "
+              f"median={per.median():.3f} worst={per.sort_values().head(3).round(2).to_dict()} "
+              f"by group(argmax) {pd.Series({k: f1_score(yy[ss == k], P[ss == k].argmax(1), average='macro') for k in np.unique(ss)}).groupby(lambda k: GROUPS[k]).mean().round(3).to_dict()}")
+    else:
+        te = pd.concat([pd.read_pickle("cache/feat_test.pkl"), pd.read_pickle("cache/rm_test.pkl")], axis=1)
+        t = exp.norm_by(te, cols, np.ones(len(te), bool))
+        sess_te = t.session.to_numpy()
+        assert (pd.read_pickle("cache/raw_test_meta.pkl").action_id.values == te.action_id.values).all()
+        w = exp.sample_weights(d, 0.4)
+        extras = [(np.load("cache/cnn_test.npy"), W_CNN)]
+        if W_CNN2:
+            extras.append((np.load(f"cache/cnn{CNN2_TAG}_test.npy"), W_CNN2))
+        if W_RMLR:
+            extras.append((rmlr(tr[rmc].values, y, w, te[rmc].values), W_RMLR))
+        P = group_pipeline(X, y, w, grp, t[cols].to_numpy(float), sess_te,
+                           np.array([GROUPS[s] for s in sess_te]), extras)
+        np.save("cache/final_test_proba.npy", P)
+        ss = pd.read_csv("data/sample_submission.csv")
+        for fname, pred in [("submission_latest_constrained.csv", constrained(P, sess_te)),
+                            ("submission_latest.csv", P.argmax(1))]:
+            t["gesture"] = np.array(LABELS)[pred]
+            sub = ss[["action_id"]].merge(t[["action_id", "gesture"]], on="action_id", how="left")
+            assert len(sub) == 348 and sub.gesture.notna().all() and sub.action_id.is_unique
+            assert set(sub.gesture) <= set(LABELS)
+            sub.to_csv(fname, index=False)
+            print(fname, "\n", t.groupby("session").gesture.value_counts().unstack(fill_value=0))

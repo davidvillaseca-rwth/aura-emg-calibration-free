@@ -1,0 +1,16 @@
+# competition data and everything derived from it (rebuild with run_all.py)
+data/
+cache/
+*.zip
+models/
+submission*.csv
+analysis/*.csv
+analysis/*.log
+
+# personal / local files
+*.jpeg
+*.jpg
+
+# python
+__pycache__/
+*.pyc
