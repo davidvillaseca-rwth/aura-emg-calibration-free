@@ -1,6 +1,8 @@
 """Pinch-vs-rest specialist: a binary LightGBM trained only on pinch and rest windows
 (same features, same session normalisation, same folds). Its log-odds re-weight the
 main model's pinch-vs-rest decision. Evaluated on the v9 out-of-fold predictions."""
+import os as _os, sys as _sys  # make pipeline/ importable when run from the repo root
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "pipeline"))
 import json
 import os
 import sys
@@ -11,15 +13,14 @@ import pandas as pd
 from sklearn.metrics import f1_score
 from sklearn.model_selection import GroupKFold
 
-sys.path.insert(0, os.getcwd())
-import exp  # noqa: E402
-from train import LABELS, feature_cols  # noqa: E402
+import lgbm  # noqa: E402
+from common import LABELS, feature_cols  # noqa: E402
 
 G = json.load(open("cache/groups.json"))
 tr = pd.concat([pd.read_pickle("cache/feat_train.pkl"), pd.read_pickle("cache/rm_train.pkl")], axis=1)
 cols = feature_cols(tr)
-tl = exp.testlike_mask(tr)
-d = exp.norm_by(tr, cols, tl)
+tl = lgbm.testlike_mask(tr)
+d = lgbm.norm_by(tr, cols, tl)
 X = d[cols].to_numpy(float)
 y = d.label.map(LABELS.index).to_numpy()
 sess = d.session.to_numpy()
@@ -31,7 +32,7 @@ for trn, val in GroupKFold(7).split(d, y, sess):   # same folds as final.py
     val = val[tl[val]]
     for g in np.unique(grp[val]):
         k = trn[(grp[trn] == g) & np.isin(y[trn], [PI, RE])]
-        w = exp.sample_weights(d.iloc[k], 0.4)
+        w = lgbm.sample_weights(d.iloc[k], 0.4)
         mdl = lgb.LGBMClassifier(n_estimators=500, learning_rate=0.03, num_leaves=15, min_child_samples=30,
                                  feature_fraction=0.3, bagging_fraction=0.8, bagging_freq=1, lambda_l2=5,
                                  verbose=-1).fit(X[k], (y[k] == PI).astype(int), sample_weight=w)

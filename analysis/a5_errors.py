@@ -1,5 +1,7 @@
 """A5. Model errors (v5 pipeline OOF on test-like windows), optical label quality vs errors,
 and test-file characterisation."""
+import os as _os, sys as _sys  # make pipeline/ importable when run from the repo root
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "pipeline"))
 import os
 import sys
 
@@ -7,13 +9,12 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import confusion_matrix, f1_score
 
-sys.path.insert(0, os.getcwd())
-import exp  # noqa: E402
-from train import LABELS, constrained, feature_cols  # noqa: E402
+import lgbm  # noqa: E402
+from common import LABELS, constrained, feature_cols  # noqa: E402
 
 S = pd.read_csv("analysis/sessions.csv", index_col=0)
 tr = pd.read_pickle("cache/feat_train.pkl")
-tl = exp.testlike_mask(tr)
+tl = lgbm.testlike_mask(tr)
 oof = np.load("cache/final_oof_v5.npy")[tl]
 m = tr[tl].reset_index(drop=True)
 y = m.label.map(LABELS.index).to_numpy()
@@ -66,8 +67,8 @@ print("OOF mean confidence: 50 Hz %.3f, 60 Hz %.3f" % (conf[grp == 50].mean(), c
 import lightgbm as lgb  # noqa: E402
 from sklearn.model_selection import cross_val_predict  # noqa: E402
 cols = feature_cols(tr)
-A = pd.concat([exp.norm_by(tr, cols, exp.testlike_mask(tr))[tl][cols],
-               exp.norm_by(te, cols, np.ones(len(te), bool))[cols]])
+A = pd.concat([lgbm.norm_by(tr, cols, lgbm.testlike_mask(tr))[tl][cols],
+               lgbm.norm_by(te, cols, np.ones(len(te), bool))[cols]])
 ya = np.r_[np.zeros(tl.sum()), np.ones(len(te))]
 pp = cross_val_predict(lgb.LGBMClassifier(n_estimators=200, verbose=-1), A, ya, cv=5, method="predict_proba")[:, 1]
 from sklearn.metrics import roc_auc_score  # noqa: E402

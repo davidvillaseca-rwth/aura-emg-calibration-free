@@ -1,4 +1,6 @@
 """A4. Temporal dynamics inside a gesture segment, and drift across the session."""
+import os as _os, sys as _sys  # make pipeline/ importable when run from the repo root
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "pipeline"))
 import glob
 import os
 import sys
@@ -10,7 +12,6 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from scipy import signal  # noqa: E402
 
-sys.path.insert(0, os.getcwd())
 CH = [f"ch{i}" for i in range(1, 9)]
 FS = 250
 BIN = 25                                     # 0.1 s at the true 250 Hz
@@ -87,15 +88,15 @@ print("\nSpatial-pattern similarity to own plateau (cosine) at selected times:")
 print(LAT.iloc[:, [np.argmin(abs(t - s)) for s in sel]].round(2).to_string())
 
 # ---- drift: can rest windows tell which block of the session they come from?
-import exp  # noqa: E402
+import lgbm  # noqa: E402
 from sklearn.model_selection import GroupKFold  # noqa: E402
-from train import feature_cols  # noqa: E402
+from common import feature_cols  # noqa: E402
 import lightgbm as lgb  # noqa: E402
 
 tr = pd.concat([pd.read_pickle("cache/feat_train.pkl"), pd.read_pickle("cache/rm_train.pkl")], axis=1)
 cols = feature_cols(tr)
-d = exp.norm_by(tr, cols, exp.testlike_mask(tr))
-d = d[exp.testlike_mask(tr)].copy()
+d = lgbm.norm_by(tr, cols, lgbm.testlike_mask(tr))
+d = d[lgbm.testlike_mask(tr)].copy()
 # block = the gesture block a window falls into (rest windows inherit the next gesture's block)
 blocks = []
 for s, g in d.groupby("session", sort=False):

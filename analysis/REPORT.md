@@ -1,6 +1,6 @@
 # Aura EMG data analysis
 
-The scripts are `analysis/a1_sessions.py` to `a5_errors.py`, plus `groups.py` in the root. Unless I say
+The scripts are `analysis/a1_sessions.py` to `a5_errors.py`, plus `pipeline/groups.py`; run them from the repo root. Unless I say
 otherwise, scores are macro F1 on test-like windows with whole sessions held out.
 
 ## 1. Most of the signal is noise

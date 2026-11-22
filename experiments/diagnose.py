@@ -1,5 +1,7 @@
 """Per-session data-quality report: narrow spectral peaks (line noise), per-channel
 noise ratio (bad/flat channels), duplicated samples."""
+import os as _os, sys as _sys  # make pipeline/ importable when run from the repo root
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "pipeline"))
 import glob
 import os
 

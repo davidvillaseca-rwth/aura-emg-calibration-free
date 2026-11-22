@@ -17,10 +17,10 @@ from sklearn.metrics import f1_score
 from sklearn.model_selection import GroupKFold
 
 import cnn
-import exp
+import lgbm
 import live
 import riemann
-from train import LABELS, feature_cols
+from common import LABELS, feature_cols
 
 CHUNK, WARM = 10, 10
 TAUS = (0.6, 0.8, 0.9)
@@ -32,10 +32,10 @@ class Fold:
 
     def __init__(self, Xf, Xn, y, meta, C, trn, grp, seeds=2):
         self.lgb, self.nets = {}, {}
-        w = exp.sample_weights(meta.iloc[trn], 0.4)
+        w = lgbm.sample_weights(meta.iloc[trn], 0.4)
         for g in (50, 60):
             k = trn[grp[trn] == g]
-            self.lgb[g] = exp.fit(Xf[k], y[k], exp.sample_weights(meta.iloc[k], 0.4))
+            self.lgb[g] = lgbm.fit(Xf[k], y[k], lgbm.sample_weights(meta.iloc[k], 0.4))
         for arch, rot in (("deep", 0.3), ("cov", 0.0)):
             cnn.ARCH, cnn.AUG_ROT = arch, rot
             for sd in range(seeds):
@@ -60,7 +60,7 @@ def session_view(feat_s, meta_s, Xraw_s, ref_s, cols):
     Xn = live.net_inputs(Xraw_s, sess, ref_s)
     df = pd.concat([feat_s.reset_index(drop=True), riemann.features(Xn, meta_s.reset_index(drop=True), ref_s)],
                    axis=1)
-    d = exp.norm_by(df, cols, ref_s)
+    d = lgbm.norm_by(df, cols, ref_s)
     return d[cols].to_numpy(float), Xn
 
 

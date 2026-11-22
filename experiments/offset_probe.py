@@ -1,7 +1,9 @@
 """Estimate where inside the gesture segment the test windows were cut."""
+import os as _os, sys as _sys  # make pipeline/ importable when run from the repo root
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "pipeline"))
 import numpy as np, pandas as pd, lightgbm as lgb, warnings; warnings.filterwarnings('ignore')
 from sklearn.model_selection import GroupKFold
-from train import LABELS
+from common import LABELS
 tr=pd.read_pickle('cache/feat_train.pkl'); te=pd.read_pickle('cache/feat_test.pkl')
 P=np.load('cache/test_proba.npy')
 prof=[c for c in tr.columns if c.startswith(('h_q','imu_q','imu_trend'))]

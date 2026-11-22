@@ -1,8 +1,10 @@
+import os as _os, sys as _sys  # make pipeline/ importable when run from the repo root
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "pipeline"))
 import numpy as np, pandas as pd, warnings; warnings.filterwarnings('ignore')
 from scipy.optimize import linear_sum_assignment
 from sklearn.metrics import f1_score
 from sklearn.model_selection import GroupKFold
-from train import *
+from common import *
 tr=pd.read_pickle('cache/feat_train.pkl'); cols=feature_cols(tr)
 d=session_norm(tr,cols,True); y=d.label.map(LABELS.index).to_numpy()
 oof=np.zeros((len(d),6))

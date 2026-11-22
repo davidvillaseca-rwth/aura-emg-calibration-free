@@ -1,13 +1,15 @@
 """Per-class decision bias on log-probabilities, tuned to maximise macro F1.
 Honest evaluation: tune on one set of sessions, score on the held-out sessions (2-fold, repeated)."""
+import os as _os, sys as _sys  # make pipeline/ importable when run from the repo root
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "pipeline"))
 import json
 
 import numpy as np
 import pandas as pd
 from sklearn.metrics import f1_score
 
-import exp
-from train import LABELS
+import lgbm
+from common import LABELS
 
 
 def tune_bias(L, y, steps=(-1.0, -0.5, -0.25, 0.25, 0.5, 1.0), iters=3):
@@ -28,7 +30,7 @@ def tune_bias(L, y, steps=(-1.0, -0.5, -0.25, 0.25, 0.5, 1.0), iters=3):
 
 if __name__ == "__main__":
     G = json.load(open("cache/groups.json"))
-    tr = pd.read_pickle("cache/feat_train.pkl"); tl = exp.testlike_mask(tr)
+    tr = pd.read_pickle("cache/feat_train.pkl"); tl = lgbm.testlike_mask(tr)
     P = np.load("cache/final_oof_v9.npy")[tl]; m = tr[tl]
     y = m.label.map(LABELS.index).to_numpy(); sess = m.session.to_numpy()
     g = np.array([G[s] for s in sess]); L = np.log(P + 1e-9)

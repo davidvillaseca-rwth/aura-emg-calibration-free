@@ -1,4 +1,6 @@
 """Channel-permutation-invariant transforms of per-channel features."""
+import os as _os, sys as _sys  # make pipeline/ importable when run from the repo root
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "pipeline"))
 import numpy as np, pandas as pd, re
 
 def families(df):

@@ -10,9 +10,9 @@ geometric blend, argmax.  No pseudo-labelling, no per-file class-count constrain
 
 Training uses the SAME rest-only reference per session, so train and live are consistent.
 
-python live.py cv      -> session-held-out validation of live mode (warm-up k = 5, 10, 30 rest windows)
-python live.py train   -> train all live models on all sessions, save to models/
-python live.py demo    -> plumbing self-check of LiveRecognizer on one recorded session
+python pipeline/live.py cv      -> session-held-out validation of live mode (warm-up k = 5, 10, 30 rest windows)
+python pipeline/live.py train   -> train all live models on all sessions, save to models/
+python pipeline/live.py demo    -> plumbing self-check of LiveRecognizer on one recorded session
 
 Usage on the device:
     rec = LiveRecognizer("models")
@@ -29,9 +29,9 @@ from sklearn.metrics import f1_score
 from sklearn.model_selection import GroupKFold
 
 import cnn
-import exp
+import lgbm
 import riemann
-from train import LABELS, feature_cols
+from common import LABELS, feature_cols
 
 W_LGB, W_DEEP, W_COV = 0.40, 0.25, 0.35
 GROUPS = json.load(open("cache/groups.json"))
@@ -77,7 +77,7 @@ def build_views(ref_masks):
         Xn = net_inputs(Xraw, sess, ref)
         df = pd.concat([feat.reset_index(drop=True), rm_feats(Xn, meta, ref)], axis=1)
         cols = feature_cols(df)
-        d = exp.norm_by(df, cols, ref)
+        d = lgbm.norm_by(df, cols, ref)
         views[name] = (d[cols].to_numpy(float), Xn)
     return feat, meta, views, cols
 
@@ -96,11 +96,11 @@ def cv(seeds=2):
     Xtr_f, Xtr_n = views["train"]
     for fold, (trn, val) in enumerate(GroupKFold(7).split(meta, y, sess)):
         val = val[tl[val]]
-        w = exp.sample_weights(meta.iloc[trn], 0.4)
+        w = lgbm.sample_weights(meta.iloc[trn], 0.4)
         # LightGBM: one model per recording group, trained on that group's sessions only
         for g in np.unique(grp[val]):
             k_tr = trn[grp[trn] == g]
-            mdl = exp.fit(Xtr_f[k_tr], y[k_tr], exp.sample_weights(meta.iloc[k_tr], 0.4))
+            mdl = lgbm.fit(Xtr_f[k_tr], y[k_tr], lgbm.sample_weights(meta.iloc[k_tr], 0.4))
             v = val[grp[val] == g]
             for k in ks:
                 oof[k]["lgb"][v] = mdl.predict_proba(views[k][0][v])
@@ -137,12 +137,12 @@ def train(seeds=3, out="models"):
     y = meta.label.map(LABELS.index).to_numpy()
     sess = meta.session.to_numpy()
     grp = np.array([GROUPS[s] for s in sess])
-    w = exp.sample_weights(meta, 0.4)
+    w = lgbm.sample_weights(meta, 0.4)
     C = np.load("cache/curl_train.npy")
     for g in (50, 60):
         k = grp == g
         for sd in range(seeds):
-            exp.fit(Xf[k], y[k], exp.sample_weights(meta[k], 0.4), seed=sd).booster_.save_model(
+            lgbm.fit(Xf[k], y[k], lgbm.sample_weights(meta[k], 0.4), seed=sd).booster_.save_model(
                 f"{out}/lgb_g{g}_s{sd}.txt")
         print(f"LightGBM group {g} saved", flush=True)
     for arch, rot in (("deep", 0.3), ("cov", 0.0)):
@@ -166,7 +166,7 @@ def train(seeds=3, out="models"):
 class LiveRecognizer:
     """Calibration-free gesture recogniser: relax for a few seconds, then classify windows.
     Every transform below mirrors the training code exactly (cnn.session_scale, cnn.euclid_align,
-    riemann.aligned_tangent, exp.norm_by), with the warm-up rest windows as the reference."""
+    riemann.aligned_tangent, lgbm.norm_by), with the warm-up rest windows as the reference."""
 
     def __init__(self, model_dir="models"):
         import lightgbm as lgb

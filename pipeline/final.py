@@ -5,8 +5,8 @@ blended geometrically with the CNN (+ optional Riemann logistic regression), the
 rounds of per-file pseudo-labeling driven by the blend, then count-constrained
 assignment per file.
 
-python final.py cv       -> session-held-out score on test-like windows
-python final.py submit   -> write submission.csv / submission_argmax.csv
+python pipeline/final.py cv       -> session-held-out score on test-like windows
+python pipeline/final.py submit   -> write submission.csv / submission_argmax.csv
 
 Requires: features.py, cnn.py prep, cnn.py cv (for cv) / cnn.py test (for submit), riemann.py
 """
@@ -18,8 +18,8 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import f1_score
 from sklearn.model_selection import GroupKFold
 
-import exp
-from train import LABELS, constrained, feature_cols
+import lgbm
+from common import LABELS, constrained, feature_cols
 
 import os
 W_CNN = float(os.environ.get("W_CNN", 0.25))
@@ -40,10 +40,10 @@ def pipeline(Xtr, ytr, wtr, Xte, sess_te, extras, seeds=SEEDS):
     """extras: list of (P_test, weight) from other models."""
     out = []
     for seed in range(seeds):
-        P0 = exp.fit(Xtr, ytr, wtr, seed=seed).predict_proba(Xte)
+        P0 = lgbm.fit(Xtr, ytr, wtr, seed=seed).predict_proba(Xte)
         P = blend([(P0, 1 - sum(w for _, w in extras))] + extras)
         for r in range(2):
-            Pl = exp.pseudo_round(Xtr, ytr, wtr, Xte, P, sess_te, frac=0.6,
+            Pl = lgbm.pseudo_round(Xtr, ytr, wtr, Xte, P, sess_te, frac=0.6,
                                   seed=10 * seed + r + 1).predict_proba(Xte)
             P = blend([(Pl, 1 - sum(w for _, w in extras))] + extras)
         out.append(P)
@@ -87,8 +87,8 @@ if __name__ == "__main__":
     tr = load_train()
     cols = cols_of(tr)
     rmc = [c for c in tr.columns if c.startswith("rm_")]
-    tl = exp.testlike_mask(tr)
-    d = exp.norm_by(tr, cols, tl)
+    tl = lgbm.testlike_mask(tr)
+    d = lgbm.norm_by(tr, cols, tl)
     X = d[cols].to_numpy(float)
     y = d.label.map(LABELS.index).to_numpy()
     sess = d.session.to_numpy()
@@ -100,7 +100,7 @@ if __name__ == "__main__":
         oof = np.zeros((len(d), 6))
         for trn, val in GroupKFold(7).split(d, y, sess):
             val = val[tl[val]]
-            w = exp.sample_weights(d.iloc[trn], 0.4)
+            w = lgbm.sample_weights(d.iloc[trn], 0.4)
             extras = [(cnn[val], W_CNN)] + ([(cnn2[val], W_CNN2)] if W_CNN2 else [])
             if W_RMLR:
                 extras.append((rmlr(tr.iloc[trn][rmc].values, y[trn], w, tr.iloc[val][rmc].values), W_RMLR))
@@ -115,10 +115,10 @@ if __name__ == "__main__":
               f"by group(argmax) {pd.Series({k: f1_score(yy[ss == k], P[ss == k].argmax(1), average='macro') for k in np.unique(ss)}).groupby(lambda k: GROUPS[k]).mean().round(3).to_dict()}")
     else:
         te = pd.concat([pd.read_pickle("cache/feat_test.pkl"), pd.read_pickle("cache/rm_test.pkl")], axis=1)
-        t = exp.norm_by(te, cols, np.ones(len(te), bool))
+        t = lgbm.norm_by(te, cols, np.ones(len(te), bool))
         sess_te = t.session.to_numpy()
         assert (pd.read_pickle("cache/raw_test_meta.pkl").action_id.values == te.action_id.values).all()
-        w = exp.sample_weights(d, 0.4)
+        w = lgbm.sample_weights(d, 0.4)
         extras = [(np.load("cache/cnn_test.npy"), W_CNN)]
         if W_CNN2:
             extras.append((np.load(f"cache/cnn{CNN2_TAG}_test.npy"), W_CNN2))

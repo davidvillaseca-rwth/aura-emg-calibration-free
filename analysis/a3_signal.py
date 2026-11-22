@@ -1,5 +1,7 @@
 """A3. Where is the gesture information? Frequency (Fisher ratio per PSD bin), channels,
 feature families (LightGBM gain), modality."""
+import os as _os, sys as _sys  # make pipeline/ importable when run from the repo root
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "pipeline"))
 import os
 import re
 import sys
@@ -11,9 +13,8 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from scipy import signal  # noqa: E402
 
-sys.path.insert(0, os.getcwd())
-import exp  # noqa: E402
-from train import LABELS, feature_cols  # noqa: E402
+import lgbm  # noqa: E402
+from common import LABELS, feature_cols  # noqa: E402
 
 S = pd.read_csv("analysis/sessions.csv", index_col=0)
 X = np.load("cache/raw_train.npz")["X"]               # cleaned, 250 Hz, 280 samples, 20 Hz HP
@@ -94,8 +95,8 @@ print("IMU per-axis Fisher (gestures only):",
 # ---- feature-family importance (LightGBM gain on full train)
 tr = pd.concat([pd.read_pickle("cache/feat_train.pkl"), pd.read_pickle("cache/rm_train.pkl")], axis=1)
 cols = feature_cols(tr)
-d = exp.norm_by(tr, cols, exp.testlike_mask(tr))
-mdl = exp.fit(d[cols].to_numpy(float), d.label.map(LABELS.index).to_numpy(), exp.sample_weights(d, 0.4))
+d = lgbm.norm_by(tr, cols, lgbm.testlike_mask(tr))
+mdl = lgbm.fit(d[cols].to_numpy(float), d.label.map(LABELS.index).to_numpy(), lgbm.sample_weights(d, 0.4))
 gain = pd.Series(mdl.booster_.feature_importance("gain"), index=cols)
 
 

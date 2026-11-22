@@ -27,7 +27,20 @@ To check that this works, I copied only the scripts and the raw zip into an empt
 `run_all.py`. The result matched the uploaded v11 on 96.8% of test actions. The other 3% differ
 because GPU training isn't deterministic, which is the same variation you get between random seeds.
 
+## Repository layout
+
+```
+run_all.py        one command from the Kaggle zip to a submission
+pipeline/         the reproducible pipeline (all scripts run from the repo root)
+analysis/         data analysis scripts, REPORT.md and figures
+experiments/      one-off probes and ablation scripts behind the decisions below
+```
+
+`data/`, `cache/`, `models/` and submission files are created locally and are not in the repo.
+
 ## Pipeline
+
+All scripts are in `pipeline/`; `common.py` and `lgbm.py` hold the shared helpers.
 
 1. `convert.py` converts the xlsx files to pickles in `cache/`.
 2. `groups.py` tags each file by its mains hum. Seven training sessions, plus test_3 and test_5, were
@@ -75,7 +88,7 @@ down-weighting segments where the camera disagreed with the label, a pinch-vs-re
 IMU covariance, channel-mixing augmentation, more or fewer spatial filters, more dropout, more epochs).
 `analysis/REPORT.md` has the data analysis behind these choices.
 
-## Live mode (`live.py`)
+## Live mode (`pipeline/live.py`)
 
 The leaderboard pipeline looks at a whole test file at once: it computes per-file statistics and
 pseudo-labels the file. That isn't possible on the device, where a new person puts on the band and
@@ -83,6 +96,7 @@ makes one gesture at a time. In live mode the person relaxes for about 15 s firs
 windows, no labels needed), and after that every 1.4 s window is classified on its own:
 
 ```python
+import sys; sys.path.insert(0, "pipeline")
 from live import LiveRecognizer
 rec = LiveRecognizer("models").calibrate(rest_windows)   # raw DataFrames: t, ch1..ch8, ax..gz, imu_new
 label, probs = rec.predict(window)
@@ -105,7 +119,7 @@ F1 with a 15 s warm-up, and a longer warm-up keeps helping. In validation the wa
 session's first rest periods, which are spread over its first few minutes. One continuous 15 s rest on
 the device will be less varied, so I'd expect results near the low end.
 
-`python live.py demo` replays a recorded session through `LiveRecognizer` to check that everything
+`python pipeline/live.py demo` replays a recorded session through `LiveRecognizer` to check that everything
 runs end to end.
 
 ## Limitations

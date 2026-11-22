@@ -1,5 +1,7 @@
 """A1. Per-session profile: sampling, mains, handedness, amplitude/SNR, optical label
 agreement, and how each relates to the held-out score of the v5 pipeline."""
+import os as _os, sys as _sys  # make pipeline/ importable when run from the repo root
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "pipeline"))
 import glob
 import os
 import sys
@@ -9,9 +11,8 @@ import pandas as pd
 from scipy import signal
 from scipy.stats import spearmanr
 
-sys.path.insert(0, os.getcwd())
-import exp  # noqa: E402
-from train import LABELS  # noqa: E402
+import lgbm  # noqa: E402
+from common import LABELS  # noqa: E402
 
 CH = [f"ch{i}" for i in range(1, 9)]
 CURL = ["thumb_curl", "index_curl", "middle_curl", "ring_curl", "pinky_curl", "pinch", "openness", "thumb_up"]
@@ -36,7 +37,7 @@ def segs(df):
 
 
 tr = pd.read_pickle("cache/feat_train.pkl")
-tl = exp.testlike_mask(tr)
+tl = lgbm.testlike_mask(tr)
 oof = np.load("cache/final_oof_v5.npy")
 y = tr.label.map(LABELS.index).to_numpy()
 from sklearn.metrics import f1_score  # noqa: E402

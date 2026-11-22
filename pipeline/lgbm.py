@@ -13,7 +13,7 @@ import pandas as pd
 from sklearn.metrics import f1_score
 from sklearn.model_selection import GroupKFold
 
-from train import LABELS, PARAMS, constrained, feature_cols
+from common import LABELS, PARAMS, constrained, feature_cols
 
 REST = LABELS.index("rest")
 

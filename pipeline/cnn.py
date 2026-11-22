@@ -1,9 +1,9 @@
 """1D CNN on raw windows (EMG high-passed + IMU), per-session channel scaling,
 augmentation for gain / electrode-placement shifts.
 
-python cnn.py prep    -> build cache/raw_train.npz, cache/raw_test.npz
-python cnn.py cv      -> session-held-out OOF (saved to cache/cnn_oof.npy)
-python cnn.py test    -> fit on all train, predict test (cache/cnn_test.npy)
+python pipeline/cnn.py prep    -> build cache/raw_train.npz, cache/raw_test.npz
+python pipeline/cnn.py cv      -> session-held-out OOF (saved to cache/cnn_oof.npy)
+python pipeline/cnn.py test    -> fit on all train, predict test (cache/cnn_test.npy)
 """
 import glob
 import sys
@@ -18,7 +18,7 @@ from sklearn.metrics import f1_score
 from sklearn.model_selection import GroupKFold
 
 from features import ACC, CH, GYR, test_windows, train_windows
-from train import LABELS, constrained
+from common import LABELS, constrained
 
 from features import CLEAN, FS_TRUE, denoise
 
