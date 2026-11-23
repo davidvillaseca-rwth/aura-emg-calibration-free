@@ -26,6 +26,8 @@ import os
 W_CNN = float(os.environ.get("W_CNN", 0.25))
 W_CNN2 = float(os.environ.get("W_CNN2", 0.35))  # second network (CovNet); with group fine-tuning CV 0.7830
 CNN2_TAG = os.environ.get("CNN2_TAG", "3")      # "2" = ShallowNet, "3" = CovNet
+CNN1_TAG = os.environ.get("CNN1_TAG", "")       # deep CNN cache suffix
+RM_TAG = os.environ.get("RM_TAG", "")           # Riemannian feature variant (cache/rm_*<tag>.pkl)
 W_RMLR = 0.0
 SEEDS = 3
 
@@ -87,7 +89,7 @@ def rmlr(Xtr, ytr, wtr, Xte):
 
 
 def load_train():
-    tr = pd.concat([pd.read_pickle("cache/feat_train.pkl"), pd.read_pickle("cache/rm_train.pkl")], axis=1)
+    tr = pd.concat([pd.read_pickle("cache/feat_train.pkl"), pd.read_pickle(f"cache/rm_train{RM_TAG}.pkl")], axis=1)
     return tr
 
 
@@ -108,7 +110,7 @@ if __name__ == "__main__":
     grp = np.array([GROUPS[s] for s in sess])
 
     if mode == "cv":
-        cnn = np.load("cache/cnn_oof.npy")
+        cnn = np.load(f"cache/cnn{CNN1_TAG}_oof.npy")
         cnn2 = np.load(f"cache/cnn{CNN2_TAG}_oof.npy") if W_CNN2 else None
         oof = np.zeros((len(d), 6))
         for trn, val in GroupKFold(7).split(d, y, sess):
@@ -133,12 +135,12 @@ if __name__ == "__main__":
               f"by group {{50: {f1_score(yy[gg == 50], pp[gg == 50], average='macro'):.3f}, "
               f"60: {f1_score(yy[gg == 60], pp[gg == 60], average='macro'):.3f}}}")
     else:
-        te = pd.concat([pd.read_pickle("cache/feat_test.pkl"), pd.read_pickle("cache/rm_test.pkl")], axis=1)
+        te = pd.concat([pd.read_pickle("cache/feat_test.pkl"), pd.read_pickle(f"cache/rm_test{RM_TAG}.pkl")], axis=1)
         t = lgbm.norm_by(te, cols, np.ones(len(te), bool))
         sess_te = t.session.to_numpy()
         assert (pd.read_pickle("cache/raw_test_meta.pkl").action_id.values == te.action_id.values).all()
         w = lgbm.sample_weights(d, 0.4)
-        extras = [(np.load("cache/cnn_test.npy"), W_CNN)]
+        extras = [(np.load(f"cache/cnn{CNN1_TAG}_test.npy"), W_CNN)]
         if W_CNN2:
             extras.append((np.load(f"cache/cnn{CNN2_TAG}_test.npy"), W_CNN2))
         if W_RMLR:

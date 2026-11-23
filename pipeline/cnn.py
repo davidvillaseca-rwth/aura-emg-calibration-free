@@ -29,15 +29,19 @@ DEV = "cuda" if torch.cuda.is_available() else "cpu"
 # ---------------------------------------------------------------- data
 IMU_INTERP = __import__("os").environ.get("IMU_INTERP", "0") == "1"   # interpolate real IMU samples
 RAW_TAG = __import__("os").environ.get("RAW_TAG", "")                  # suffix for cache/raw_*.npz variants
+NOTCH120 = __import__("os").environ.get("NOTCH120", "0")   # "60": extra 120 Hz notch on 60 Hz-mains files (2nd harmonic, +11 dB)
+_N120 = signal.iirnotch(120, 25, 250.0)
 
 
-def to_array(w):
+def to_array(w, n120=False):
     X = w[CH].to_numpy(float)
     n = len(X)
     fs = FS_TRUE if CLEAN else n / max(w.t.iloc[-1] - w.t.iloc[0], 0.5)
     X = signal.detrend(X - X.mean(0), axis=0)
     if CLEAN:
         X = denoise(X)
+    if n120:
+        X = signal.filtfilt(*_N120, X, axis=0)
     X = signal.sosfiltfilt(signal.butter(4, 20, "high", fs=fs, output="sos"), X, axis=0)
     I = w[ACC + GYR].to_numpy(float)
     if IMU_INTERP and "imu_new" in w:   # IMU updates on ~40% of rows; others repeat the last reading
@@ -58,18 +62,24 @@ def to_array(w):
     return np.stack([np.interp(dst, src, A[:, j]) for j in range(A.shape[1])]).astype(np.float32)
 
 
+def _n120(f):
+    import json, os
+    s = os.path.basename(f)[:-4]
+    return NOTCH120 == "60" and json.load(open("cache/groups.json")).get(s) == 60
+
+
 def prep():
     meta, arrs = [], []
     for f in sorted(glob.glob("cache/train/*.pkl")):
         for d in train_windows(f):
-            arrs.append(to_array(d.pop("w")))
+            arrs.append(to_array(d.pop("w"), _n120(f)))
             meta.append(d)
     np.savez_compressed(f"cache/raw_train{RAW_TAG}.npz", X=np.stack(arrs))
     pd.DataFrame(meta).to_pickle("cache/raw_train_meta.pkl")
     meta, arrs = [], []
     for f in sorted(glob.glob("cache/test/*.pkl")):
         for d in test_windows(f):
-            arrs.append(to_array(d.pop("w")))
+            arrs.append(to_array(d.pop("w"), _n120(f)))
             meta.append(d)
     np.savez_compressed(f"cache/raw_test{RAW_TAG}.npz", X=np.stack(arrs))
     pd.DataFrame(meta).to_pickle("cache/raw_test_meta.pkl")

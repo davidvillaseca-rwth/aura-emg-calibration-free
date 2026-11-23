@@ -57,9 +57,9 @@ def features(X, meta, ref):
 
 
 if __name__ == "__main__":
-    from cnn import load
+    from cnn import RAW_TAG, load
     for kind in ("train", "test"):
         X, m, ref = load(kind)
         F = features(X, m, ref)
-        F.to_pickle(f"cache/rm_{kind}.pkl")
+        F.to_pickle(f"cache/rm_{kind}{RAW_TAG}.pkl")          # RAW_TAG: variant of the network arrays
         print(kind, F.shape)
