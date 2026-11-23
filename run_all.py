@@ -1,6 +1,6 @@
-"""One-command reproduction of the final leaderboard submission (v11) from the raw Kaggle zip.
+"""One-command reproduction of the final leaderboard submission (v16) from the raw Kaggle zip.
 
-    python run_all.py              # build everything -> submission_latest.csv  (== v11)
+    python run_all.py              # build everything -> submission_latest.csv  (== v16)
     python run_all.py --cv         # also run the session-held-out validation (~1 h on a GPU)
     python run_all.py --live       # also validate and train the live / on-device models
     python run_all.py --force      # redo steps even if their outputs already exist
@@ -54,5 +54,5 @@ if __name__ == "__main__":
     if "--live" in sys.argv:
         step("live-mode validation", [PY, "pipeline/live.py", "cv"])
         step("train live models", [PY, "pipeline/live.py", "train"], ["models/live_meta.json"])
-    print("\nWrote submission_latest.csv (v14 recipe: within-file prototype EM) and "
-          "submission_latest_argmax.csv (v11 recipe)")
+    print("\nWrote submission_latest.csv (v16 recipe: prototype EM, per-group blend, regularised LightGBM) and "
+          "submission_latest_argmax.csv (the same blend without the prototype step)")

@@ -27,6 +27,7 @@ W_CNN = float(os.environ.get("W_CNN", 0.25))
 W_CNN2 = float(os.environ.get("W_CNN2", 0.35))  # second network (CovNet); with group fine-tuning CV 0.7830
 CNN2_TAG = os.environ.get("CNN2_TAG", "3")      # "2" = ShallowNet, "3" = CovNet
 CNN1_TAG = os.environ.get("CNN1_TAG", "")       # deep CNN cache suffix
+FEAT_TAG = os.environ.get("FEAT_TAG", "")       # hand-feature variant (cache/feat_*<tag>.pkl, e.g. _white)
 RM_TAG = os.environ.get("RM_TAG", "")           # Riemannian feature variant (cache/rm_*<tag>.pkl)
 W_RMLR = 0.0
 SEEDS = 3
@@ -42,9 +43,20 @@ def blend(parts):
 PROTO_PL = os.environ.get("PROTO_PL", "0") == "1"   # pseudo-label with prototype-EM labels
 
 
+# v15: 50 Hz files blend deep 0.30 / CovNet 0.45 / LightGBM 0.25 (60 Hz keeps 0.25 / 0.35 / 0.40)
+GROUP_DEFAULTS = {("W_CNN", 50): 0.30, ("W_CNN2", 50): 0.45}
+# v16: more strongly regularised LightGBM for the final pipeline (better than v14 on all four
+# independent network runs, experiments/four_runs.py). Live mode keeps the common.PARAMS defaults.
+FINAL_LGB = dict(lambda_l2=20.0, min_child_samples=80)
+if "LGB_PARAMS" not in os.environ:
+    import common
+    common.PARAMS.update(FINAL_LGB)
+
+
 def gset(name, g, default):
-    """Per-recording-group setting: env NAME_<g> (e.g. W_CNN_60) overrides NAME, else the default."""
-    return float(os.environ.get(f"{name}_{g}", os.environ.get(name, default)))
+    """Per-recording-group setting: env NAME_<g> (e.g. W_CNN_60) overrides NAME, else the v15 group
+    default, else the global default."""
+    return float(os.environ.get(f"{name}_{g}", os.environ.get(name, GROUP_DEFAULTS.get((name, g), default))))
 
 
 def pipeline(Xtr, ytr, wtr, Xte, sess_te, extras, seeds=SEEDS, Zte=None, frac=0.6, rounds=2):
@@ -89,7 +101,7 @@ def rmlr(Xtr, ytr, wtr, Xte):
 
 
 def load_train():
-    tr = pd.concat([pd.read_pickle("cache/feat_train.pkl"), pd.read_pickle(f"cache/rm_train{RM_TAG}.pkl")], axis=1)
+    tr = pd.concat([pd.read_pickle(f"cache/feat_train{FEAT_TAG}.pkl"), pd.read_pickle(f"cache/rm_train{RM_TAG}.pkl")], axis=1)
     return tr
 
 
@@ -135,7 +147,7 @@ if __name__ == "__main__":
               f"by group {{50: {f1_score(yy[gg == 50], pp[gg == 50], average='macro'):.3f}, "
               f"60: {f1_score(yy[gg == 60], pp[gg == 60], average='macro'):.3f}}}")
     else:
-        te = pd.concat([pd.read_pickle("cache/feat_test.pkl"), pd.read_pickle(f"cache/rm_test{RM_TAG}.pkl")], axis=1)
+        te = pd.concat([pd.read_pickle(f"cache/feat_test{FEAT_TAG}.pkl"), pd.read_pickle(f"cache/rm_test{RM_TAG}.pkl")], axis=1)
         t = lgbm.norm_by(te, cols, np.ones(len(te), bool))
         sess_te = t.session.to_numpy()
         assert (pd.read_pickle("cache/raw_test_meta.pkl").action_id.values == te.action_id.values).all()

@@ -501,13 +501,14 @@ def fit_predict(Xtr, ytr, wtr, Xte, seeds, P_prior=None, sess_te=None, Ctr=None,
         code = {n: i for i, n in enumerate(names)}
         dkw = dict(dom=np.array([code[key(s)] for s in sess_tr]), Xu=Xte,
                    dom_u=np.array([code[key(s)] for s in sess_te]))
+    off = int(__import__("os").environ.get("SEED_OFFSET", 0))   # independent seed sets for repeat runs
     for s in range(seeds):
-        net = train_model(Xtr, ytr, wtr, seed=s, C=Ctr, **dkw)
+        net = train_model(Xtr, ytr, wtr, seed=s + off, C=Ctr, **dkw)
         if FT_EPOCHS and sess_tr is not None:
             gtr = np.array([GROUPS[x] for x in sess_tr]); gte = np.array([GROUPS[x] for x in sess_te])
             for g in np.unique(gte):
                 k, i = gtr == g, np.where(gte == g)[0]
-                ft = train_model(Xtr[k], ytr[k], wtr[k], epochs=FT_EPOCHS, seed=100 + s,
+                ft = train_model(Xtr[k], ytr[k], wtr[k], epochs=FT_EPOCHS, seed=100 + s + off,
                                  C=None if Ctr is None else Ctr[k], init=net, lr=FT_LR)
                 out[i] += predict(ft, Xte[i], sess_te[i])
                 if s == 0:
