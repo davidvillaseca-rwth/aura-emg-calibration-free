@@ -307,8 +307,26 @@ def make_net():
     return net
 
 
-def train_model(X, y, w, epochs=None, seed=0, bs=128, C=None, init=None, lr=2e-3):
-    """Train from scratch, or fine-tune a copy of `init` (e.g. on one recording group)."""
+DANN = float(_env.get("DANN", 0.0))        # domain-adversarial weight (0 = off)
+DANN_DOM = _env.get("DANN_DOM", "session")   # adversary predicts the "session" (person) or the "group" (50/60 Hz)
+
+
+class _GradReverse(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x, lam):
+        ctx.lam = lam
+        return x.view_as(x)
+
+    @staticmethod
+    def backward(ctx, g):
+        return -ctx.lam * g, None
+
+
+def train_model(X, y, w, epochs=None, seed=0, bs=128, C=None, init=None, lr=2e-3, dom=None, Xu=None, dom_u=None):
+    """Train from scratch, or fine-tune a copy of `init` (e.g. on one recording group).
+    Domain-adversarial (DANN > 0, with `dom` = integer domain of each training window and unlabelled
+    windows `Xu` with domains `dom_u`): an adversary head reads the embedding net.z through a
+    gradient-reversal layer and tries to tell the domains apart; the network learns to hide them."""
     epochs = epochs or int(__import__("os").environ.get("EPOCHS", 40))
     torch.manual_seed(seed); np.random.seed(seed)
     if init is None:
@@ -317,8 +335,19 @@ def train_model(X, y, w, epochs=None, seed=0, bs=128, C=None, init=None, lr=2e-3
         import copy
         init.z = None
         net = copy.deepcopy(init)
-    opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=1e-2)
-    steps = epochs * int(np.ceil(len(X) / bs))
+    adv = DANN > 0 and dom is not None and Xu is not None and hasattr(net, "z")
+    params = list(net.parameters())
+    if adv:
+        nd = int(max(dom.max(), dom_u.max())) + 1
+        with torch.no_grad():
+            net.eval(); net(torch.tensor(X[:2], device=DEV)); zd = net.z.shape[1]
+        dhead = nn.Sequential(nn.Linear(zd, 64), nn.GELU(), nn.Linear(64, nd)).to(DEV)
+        params += list(dhead.parameters())
+        Xut = torch.tensor(Xu, device=DEV)
+        dt = torch.tensor(dom, device=DEV).long(); dut = torch.tensor(dom_u, device=DEV).long()
+    opt = torch.optim.AdamW(params, lr=lr, weight_decay=1e-2)
+    nb = int(np.ceil(len(X) / bs))
+    steps = epochs * nb
     sch = torch.optim.lr_scheduler.OneCycleLR(opt, lr, total_steps=steps, pct_start=0.2)
     Xt = torch.tensor(X, device=DEV); yt = torch.tensor(y, device=DEV)
     use_aux = AUX > 0 and C is not None and hasattr(net, "curl_head")
@@ -326,16 +355,29 @@ def train_model(X, y, w, epochs=None, seed=0, bs=128, C=None, init=None, lr=2e-3
         Ct = torch.tensor(np.nan_to_num(C), device=DEV)
         Cm = torch.tensor(~np.isnan(C), device=DEV).float()
     p = torch.tensor(w / w.sum(), dtype=torch.float)
+    step = 0
     for _ in range(epochs):
         net.train()
         idx = torch.multinomial(p, len(X), replacement=True).to(DEV)   # class/offset-balanced
         for b in range(0, len(X), bs):
             j = idx[b:b + bs]
-            loss = F.cross_entropy(net(augment(Xt[j])), yt[j], label_smoothing=0.1)
+            if adv:
+                u = torch.randint(0, len(Xu), (len(j) // 2,), device=DEV)
+                logits = net(augment(torch.cat([Xt[j], Xut[u]])))
+                z = net.z
+                loss = F.cross_entropy(logits[: len(j)], yt[j], label_smoothing=0.1)
+                lam = DANN * (2 / (1 + np.exp(-10 * step / steps)) - 1)       # standard DANN ramp-up
+                dl = dhead(_GradReverse.apply(z, lam))
+                loss = loss + F.cross_entropy(dl, torch.cat([dt[j], dut[u]]))
+                zs = z[: len(j)]
+            else:
+                loss = F.cross_entropy(net(augment(Xt[j])), yt[j], label_smoothing=0.1)
+                zs = getattr(net, "z", None)
             if use_aux:
-                err = (net.curl_head(net.z) - Ct[j]) ** 2 * Cm[j]
+                err = (net.curl_head(zs) - Ct[j]) ** 2 * Cm[j]
                 loss = loss + AUX * err.sum() / (Cm[j].sum() + 1)
             opt.zero_grad(); loss.backward(); opt.step(); sch.step()
+            step += 1
     return net
 
 
@@ -427,8 +469,17 @@ def fit_predict(Xtr, ytr, wtr, Xte, seeds, P_prior=None, sess_te=None, Ctr=None,
             sess_tr = np.concatenate([sess_tr, sess_te[keep]])
     global LAST_EMB
     out = np.zeros((len(Xte), 6))
+    dkw = {}
+    if DANN > 0 and sess_tr is not None and sess_te is not None:
+        # domains: every training session and every target file (unlabelled) is its own domain,
+        # or just the recording group of each
+        key = (lambda s: GROUPS[s]) if DANN_DOM == "group" else (lambda s: s)
+        names = sorted({key(s) for s in sess_tr} | {key(s) for s in sess_te}, key=str)
+        code = {n: i for i, n in enumerate(names)}
+        dkw = dict(dom=np.array([code[key(s)] for s in sess_tr]), Xu=Xte,
+                   dom_u=np.array([code[key(s)] for s in sess_te]))
     for s in range(seeds):
-        net = train_model(Xtr, ytr, wtr, seed=s, C=Ctr)
+        net = train_model(Xtr, ytr, wtr, seed=s, C=Ctr, **dkw)
         if FT_EPOCHS and sess_tr is not None:
             gtr = np.array([GROUPS[x] for x in sess_tr]); gte = np.array([GROUPS[x] for x in sess_te])
             for g in np.unique(gte):
