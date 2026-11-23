@@ -35,9 +35,9 @@ def save(fig, name):
 
 
 # ------------------------------------------------------------ 1. score progression
-versions = ["v1", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14"]
-cv = [0.657, 0.733, 0.741, 0.7545, 0.753, 0.7589, 0.7657, 0.7798, 0.7830, 0.7838, 0.8029, 0.8051, 0.8071]
-lb = [0.585, 0.7675, 0.80, 0.8279, 0.86467, 0.84888, 0.81652, 0.85407, 0.86123, 0.86971, 0.90763, 0.90763, 0.92437]
+versions = ["v1", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16"]
+cv = [0.657, 0.733, 0.741, 0.7545, 0.753, 0.7589, 0.7657, 0.7798, 0.7830, 0.7838, 0.8029, 0.8051, 0.8071, 0.8048, 0.8076]   # network run A
+lb = [0.585, 0.7675, 0.80, 0.8279, 0.86467, 0.84888, 0.81652, 0.85407, 0.86123, 0.86971, 0.90763, 0.90763, 0.92437, 0.92437, 0.92437]
 x = np.arange(len(versions))
 fig, ax = plt.subplots(figsize=(9, 4.2))
 ax.plot(x, lb, color=ORANGE, marker="o", ms=5, label="Public leaderboard (~118 actions)")
@@ -71,8 +71,8 @@ sess = d.session.to_numpy()
 grp = np.array([G[s] for s in sess])
 rmcols = [c for c in cols if c.startswith("rm_")]
 rm = d[rmcols].to_numpy(float)
-P = np.load("cache/final_oof_v11.npy")[tl]
-pred = transduce.by_file(P, rm, sess, groups=G)            # the v14 recipe on held-out sessions
+P = np.load("cache/final_oof.npy")[tl]                    # written by `final.py cv` (current recipe, v16)
+pred = transduce.by_file(P, rm, sess, groups=G)            # held-out sessions, with the prototype step
 
 # ------------------------------------------------------------ 2. noise structure
 X = np.load("cache/raw_train.npz")["X"][:, :8].astype(float)
@@ -151,7 +151,7 @@ from matplotlib.patches import Patch  # noqa: E402
 ax.legend(handles=[Patch(color=BLUE, label=f"50 Hz sessions (mean {per[per.group == 50].f1.mean():.2f})"),
                    Patch(color=ORANGE, label=f"60 Hz sessions (mean {per[per.group == 60].f1.mean():.2f})")],
           loc="upper left")
-ax.set_title("Validation score per held-out session (v14 recipe)")
+ax.set_title("Validation score per held-out session (v16 recipe)")
 save(fig, "session_scores.png")
 
 # ------------------------------------------------------------ 5. confusion matrices

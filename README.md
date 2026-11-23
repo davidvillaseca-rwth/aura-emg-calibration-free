@@ -6,12 +6,15 @@ EMG plus IMU, recorded with the Aura band, for people who are not in the trainin
 
 | | Validation (macro F1)¹ | Public leaderboard |
 |---|---|---|
-| Final submission (v14) | 0.807 | 0.924 (6th place when submitted) |
+| Final submission (v16) | 0.807² | 0.924 |
 | First baseline (v1) | 0.657 | 0.585 |
 
 ¹ Scored on test-like windows with whole sessions held out (`GroupKFold(7)` by session). The public
 leaderboard covers only about 34% of the test set (roughly 118 actions), so a single public score moves
 by about ±0.04 from sampling alone. I used validation to make decisions.
+
+² Averaged over four independent trainings of the networks. The same pipeline with differently
+seeded networks varies by about ±0.01, so the final changes were only kept if they helped on all four.
 
 ![Score by submission version](docs/figures/score_progression.png)
 
@@ -20,7 +23,7 @@ by about ±0.04 from sampling alone. I used validation to make decisions.
 ```bash
 pip install -r requirements.txt
 # put vr-calibration-free-emg-challenge-pieeg.zip in this folder
-python run_all.py            # -> submission_latest.csv (the v14 recipe), ~10 min on an RTX 3060
+python run_all.py            # -> submission_latest.csv (the v16 recipe), ~10 min on an RTX 3060
 python run_all.py --cv       # + full session-held-out validation (~1 h)
 python run_all.py --live     # + validate and train the live / on-device models (models/)
 python analysis/make_figures.py   # regenerate the figures in this README (after --cv)
@@ -54,11 +57,11 @@ flowchart TD
     D --> G["cnn.py prep<br/>per-person scaling and whitening"]
     H["curls.py<br/>camera finger curls"] -.->|"second training target"| I
     G --> I["Deep 1-D CNN and CovNet<br/>trained on everyone,<br/>fine-tuned per recording group"]
-    E --> J["LightGBM<br/>trained on the file's own recording group"]
+    E --> J["LightGBM, regularised<br/>trained on the file's own recording group"]
     F --> J
     C --> J
     C --> I
-    J --> K["Geometric blend<br/>0.40 LightGBM / 0.25 CNN / 0.35 CovNet"]
+    J --> K["Geometric blend per recording group<br/>50 Hz: 0.25 LightGBM / 0.30 CNN / 0.45 CovNet<br/>60 Hz: 0.40 / 0.25 / 0.35"]
     I --> K
     K --> L["Pseudo-labelling<br/>2 rounds per test file"]
     L --> M["transduce.py: prototype EM per file<br/>class prototypes in covariance space,<br/>30 rest + 6 per gesture"]
@@ -90,8 +93,9 @@ All scripts are in `pipeline/`; `common.py` and `lgbm.py` hold the shared helper
    full sample rate, mixes channels per band, and feeds the matrix log of the covariance to a small
    head. CovNet is the best single model. Both networks also predict the finger curls and average over
    small time shifts at prediction time.
-8. `final.py` trains LightGBM only on sessions from the same recording group, blends it with the two
-   networks, and runs two rounds of pseudo-labelling on each test file.
+8. `final.py` trains a strongly regularised LightGBM only on sessions from the same recording group,
+   blends it with the two networks (the 50 Hz files lean more on the networks), and runs two rounds of
+   pseudo-labelling on each test file.
 9. `transduce.py` is the last step. Each test file is one person doing 30 rests and 6 of each gesture,
    and that person's repetitions of a gesture sit close together in covariance space. Inside each file
    it alternates between building a prototype for every class from the windows currently assigned to
@@ -121,20 +125,28 @@ Validation score after each change, in the order I found them:
 | Group fine-tuning of the networks; CovNet without electrode-rotation augmentation | 0.784 |
 | Per-file prototype EM | 0.803 |
 | Voting over prototype settings; stronger prototypes for 50 Hz files | 0.807 |
+| Separate blend weights for the 50 Hz files; more strongly regularised LightGBM | 0.808 |
+
+The last two rows sit within the run-to-run noise of the networks, so I re-ran the last step on four
+independent network trainings: averaged over all four, it takes validation from 0.799 to 0.807, and it
+helped on every one of them.
 
 Things I tried that didn't help: adaptive BatchNorm, a ShallowConvNet, per-class decision biases,
 down-weighting segments where the camera disagreed with the label, a pinch-vs-rest specialist, a
 120 Hz notch and low-pass, IMU interpolation, confidence calibration, prototypes in the CovNet
-embedding, per-file fine-tuning of the networks, recovering the time order of a file's windows, and a
-long list of CovNet variants (finer bands, split-window covariance, IMU covariance, channel-mixing
-augmentation, more or fewer spatial filters, more dropout, more epochs). `analysis/REPORT.md` has the
+embedding, per-file fine-tuning of the networks, recovering the time order of a file's windows,
+domain-adversarial training of the networks, mixup, removing the 120 Hz mains harmonic from the network
+inputs, choosing the prototype strength per file, other LightGBM settings, a longer network crop,
+spatially whitening the hand-built features, averaging more network seeds, and a long list of CovNet
+variants (finer bands, split-window covariance, IMU covariance, channel-mixing augmentation, more or
+fewer spatial filters, more dropout, more epochs). `analysis/REPORT.md` has the
 data analysis behind these choices, and every experiment is in `experiments/`.
 
 ### Where the remaining errors are
 
 ![Validation score per held-out session](docs/figures/session_scores.png)
 
-The 60 Hz sessions are much harder than the 50 Hz ones (mean 0.65 against 0.86). Most of the remaining
+The 60 Hz sessions are much harder than the 50 Hz ones (mean 0.64 against 0.86). Most of the remaining
 mistakes are pinch being swapped with rest:
 
 ![Confusion matrices](docs/figures/confusion.png)
@@ -206,8 +218,8 @@ everything runs end to end.
 
 - Pinch is still the weakest class and is often mistaken for rest. It barely changes the forearm EMG
   (about 0 dB), so most of the information isn't in this signal.
-- The 60 Hz sessions score around 0.65, against about 0.86 for the 50 Hz sessions.
-- Random seeds matter: the same pipeline with differently seeded networks scored between 0.790 and
-  0.807 in validation, so differences below about 0.01 can't be measured with one run.
+- The 60 Hz sessions score around 0.64, against about 0.86 for the 50 Hz sessions.
+- Random seeds matter: four trainings of the same networks gave the same pipeline between 0.790 and
+  0.807 in validation (v14 settings), so differences below about 0.01 can't be measured with one run.
 - There are no participant IDs, so the same person may appear in several sessions. Validation could be
   optimistic because of that.
