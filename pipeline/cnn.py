@@ -318,6 +318,7 @@ def make_net():
 
 
 DANN = float(_env.get("DANN", 0.0))        # domain-adversarial weight (0 = off)
+MIXUP = float(_env.get("MIXUP", 0.0))       # mixup Beta(a, a) parameter (0 = off)
 DANN_DOM = _env.get("DANN_DOM", "session")   # adversary predicts the "session" (person) or the "group" (50/60 Hz)
 
 
@@ -380,10 +381,22 @@ def train_model(X, y, w, epochs=None, seed=0, bs=128, C=None, init=None, lr=2e-3
                 dl = dhead(_GradReverse.apply(z, lam))
                 loss = loss + F.cross_entropy(dl, torch.cat([dt[j], dut[u]]))
                 zs = z[: len(j)]
+            elif MIXUP > 0:      # mixup: blend pairs of augmented windows and their targets
+                mlam = float(np.random.beta(MIXUP, MIXUP))
+                k = j[torch.randperm(len(j), device=DEV)]
+                out = net(mlam * augment(Xt[j]) + (1 - mlam) * augment(Xt[k]))
+                loss = (mlam * F.cross_entropy(out, yt[j], label_smoothing=0.1)
+                        + (1 - mlam) * F.cross_entropy(out, yt[k], label_smoothing=0.1))
+                zs = getattr(net, "z", None)
+                if use_aux:
+                    pc = net.curl_head(zs)
+                    for wgt, jj in ((mlam, j), (1 - mlam, k)):
+                        err = (pc - Ct[jj]) ** 2 * Cm[jj]
+                        loss = loss + wgt * AUX * err.sum() / (Cm[jj].sum() + 1)
             else:
                 loss = F.cross_entropy(net(augment(Xt[j])), yt[j], label_smoothing=0.1)
                 zs = getattr(net, "z", None)
-            if use_aux:
+            if use_aux and not (MIXUP > 0 and not adv):
                 err = (net.curl_head(zs) - Ct[j]) ** 2 * Cm[j]
                 loss = loss + AUX * err.sum() / (Cm[j].sum() + 1)
             opt.zero_grad(); loss.backward(); opt.step(); sch.step()
