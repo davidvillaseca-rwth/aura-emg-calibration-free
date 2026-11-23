@@ -46,6 +46,9 @@ def feature_cols(df, which="all"):
 PARAMS = dict(objective="multiclass", num_class=6, learning_rate=0.03, num_leaves=15,
               min_child_samples=40, feature_fraction=0.3, bagging_fraction=0.8,
               bagging_freq=1, lambda_l2=5.0, n_estimators=600, verbose=-1)
+# experiment overrides, e.g. LGB_PARAMS="num_leaves=7,n_estimators=900"
+PARAMS.update({k: __import__("ast").literal_eval(v) for k, v in
+               (kv.split("=") for kv in __import__("os").environ.get("LGB_PARAMS", "").split(",") if kv)})
 
 
 def fit(X, y, w=None, seed=0):

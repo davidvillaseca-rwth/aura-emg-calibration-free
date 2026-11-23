@@ -22,7 +22,7 @@ from common import LABELS, constrained
 
 from features import CLEAN, FS_TRUE, denoise
 
-L = 280 if CLEAN else 256          # CLEAN: centre 280 samples at the true 250 Hz (1.12 s)
+L = int(__import__("os").environ.get("CROP_L", 280)) if CLEAN else 256   # CLEAN: centre 280 samples at the true 250 Hz (1.12 s)
 DEV = "cuda" if torch.cuda.is_available() else "cpu"
 
 
